@@ -1,0 +1,91 @@
+#!/usr/bin/env bash
+# Создать новый эксперимент из шаблона SPC/experiment-template.
+#
+# Использование:
+#   bin/new-experiment <repo> <topic>
+#
+# Пример:
+#   bin/new-experiment spc-prep year-clustering-2
+#
+# Переменная SPC_ROOT переопределяет корень воркспейса (для тестов).
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+WORKSPACE="$(dirname "$SCRIPT_DIR")"
+ROOT="${SPC_ROOT:-$(dirname "$WORKSPACE")}"
+TEMPLATE="$WORKSPACE/experiment-template"
+
+usage() {
+    sed -n '2,10p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+}
+
+if [ "$#" -ne 2 ]; then
+    usage >&2
+    exit 64
+fi
+
+REPO="$1"
+TOPIC="$2"
+
+if [[ ! "$TOPIC" =~ ^[a-z0-9]+(-[a-z0-9]+)*$ ]]; then
+    echo "topic must be kebab-case: lowercase letters, digits and hyphens" >&2
+    echo "got: $TOPIC" >&2
+    exit 64
+fi
+
+if [ ! -d "$ROOT/$REPO" ]; then
+    echo "repository not found: $ROOT/$REPO" >&2
+    echo "available: $(find "$ROOT" -maxdepth 1 -mindepth 1 -type d -printf '%f ' 2>/dev/null)" >&2
+    exit 66
+fi
+
+if [ ! -d "$TEMPLATE" ]; then
+    echo "template not found: $TEMPLATE" >&2
+    exit 66
+fi
+
+DEST="$ROOT/$REPO/experiments/$TOPIC"
+if [ -e "$DEST" ]; then
+    echo "already exists: $DEST" >&2
+    exit 73
+fi
+
+SLUG="${TOPIC//-/_}"
+DATE="$(date +%Y-%m-%d)"
+
+mkdir -p "$(dirname "$DEST")"
+cp -a "$TEMPLATE" "$DEST"
+
+# Переименовать файлы с __SLUG__ в имени.
+while IFS= read -r -d '' path; do
+    dir="$(dirname "$path")"
+    base="$(basename "$path")"
+    mv -- "$path" "$dir/${base//__SLUG__/$SLUG}"
+done < <(find "$DEST" -depth -name '*__SLUG__*' -print0)
+
+# Подставить плейсхолдеры в текстовые файлы.
+while IFS= read -r -d '' file; do
+    sed -i \
+        -e "s/__TOPIC__/$TOPIC/g" \
+        -e "s/__SLUG__/$SLUG/g" \
+        -e "s/__DATE__/$DATE/g" \
+        "$file"
+done < <(find "$DEST" -type f \
+    \( -name '*.md' -o -name '*.txt' -o -name '*.sh' -o -name '*.py' \
+       -o -name '*.toml' -o -name '*.tex' -o -name 'Makefile' \
+       -o -name '.gitignore' \) -print0)
+
+chmod +x "$DEST/run.sh"
+[ -f "$DEST/src/$SLUG.py" ] && chmod +x "$DEST/src/$SLUG.py"
+
+cat <<EOF
+Создан эксперимент: $DEST
+
+Дальше:
+  1. Заполните README.md, 00_ENVIRONMENT.md, data/README.md.
+  2. Положите входные данные в data/raw/ (заглушку example.csv удалите).
+  3. Проверьте configs/default.toml: seed и параметры.
+  4. Запустите: bash $DEST/run.sh
+  5. Отчёт: make -C $DEST/reports report
+  6. Допишите запись в 01_${SLUG}.log.txt и ссылку в experiments/README.md.
+EOF

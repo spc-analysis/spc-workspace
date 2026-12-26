@@ -1,0 +1,66 @@
+% !TEX program = pdflatex
+% __TOPIC__: финальный отчёт эксперимента.
+% Сборка: make -C reports report (двойной pdflatex).
+\documentclass[11pt,a4paper]{article}
+\usepackage[T2A]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage[russian]{babel}
+\usepackage[margin=2.4cm]{geometry}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{graphicx}
+\usepackage[hidelinks]{hyperref}
+
+\newcommand{\experiment}{\texttt{\detokenize{__TOPIC__}}}
+
+\title{Эксперимент \experiment}
+\author{}
+\date{__DATE__}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+Одно-два предложения: что проверялось, главное число, главный вывод.
+\end{abstract}
+
+\section{Постановка задачи}
+Какой вопрос решается и какой критерий успеха зафиксирован до прогона.
+
+\section{Данные}
+Источник, объём, схема, ограничения. Подробности~--- \texttt{data/README.md}.
+
+\section{Метод}
+Что именно считается, какие допущения, какие параметры и seed.
+
+\section{Результаты}
+\begin{table}[h]
+\centering
+\small
+\begin{tabular}{lr}
+\toprule
+Метрика & Значение \\
+\midrule
+Число наблюдений & ... \\
+Среднее & ... \\
+Стандартное отклонение & ... \\
+95\,\% bootstrap-интервал & ... \\
+\bottomrule
+\end{tabular}
+\caption{Ключевые числа прогона. Источник: \texttt{results/latest/tables/summary.csv}.}
+\end{table}
+
+Ключевые числа должны совпадать с \texttt{results/latest/tables/summary.csv}.
+
+\section{Ограничения}
+Что не проверялось и где вывод перестаёт работать.
+
+\section{Воспроизведение}
+\begin{verbatim}
+cd experiments/__TOPIC__
+bash run.sh
+make -C reports report
+\end{verbatim}
+Полная инструкция~--- \texttt{\detokenize{01___SLUG__.md}}.
+
+\end{document}

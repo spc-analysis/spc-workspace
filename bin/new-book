@@ -1,0 +1,68 @@
+#!/usr/bin/env bash
+# Создать каталог книги в <repo>/experiments/<book-key>/ из шаблона.
+#
+# Использование:
+#   bin/new-book <repo> <book-key>
+#
+# Пример:
+#   bin/new-book nonparametric-charts chakraborti-2019
+#
+# Переменная SPC_ROOT переопределяет корень воркспейса (для тестов).
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+WORKSPACE="$(dirname "$SCRIPT_DIR")"
+ROOT="${SPC_ROOT:-$(dirname "$WORKSPACE")}"
+TEMPLATE="$WORKSPACE/book-experiment-template"
+
+usage() {
+    sed -n '2,10p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+}
+
+if [ "$#" -ne 2 ]; then
+    usage >&2
+    exit 64
+fi
+
+REPO="$1"
+BOOK="$2"
+
+if [[ ! "$BOOK" =~ ^[a-z0-9]+(-[a-z0-9]+)+$ ]]; then
+    echo "book key must look like <author>-<year>, e.g. chakraborti-2019" >&2
+    echo "got: $BOOK" >&2
+    exit 64
+fi
+
+if [ ! -d "$ROOT/$REPO" ]; then
+    echo "repository not found: $ROOT/$REPO" >&2
+    exit 66
+fi
+if [ ! -d "$TEMPLATE" ]; then
+    echo "template not found: $TEMPLATE" >&2
+    exit 66
+fi
+
+DEST="$ROOT/$REPO/experiments/$BOOK"
+if [ -e "$DEST" ]; then
+    echo "already exists: $DEST" >&2
+    exit 73
+fi
+
+DATE="$(date +%Y-%m-%d)"
+mkdir -p "$DEST"
+
+# Каталог книги: BOOK.md, FINDINGS.md, INDEX.csv.
+cp "$TEMPLATE/BOOK.md" "$TEMPLATE/FINDINGS.md" "$TEMPLATE/INDEX.csv" "$DEST/"
+
+# Лист-заготовка из шаблона не нужен: его создаёт new-book-experiment.
+sed -i -e "s/__BOOK_KEY__/$BOOK/g" -e "s/__DATE__/$DATE/g" \
+    "$DEST/BOOK.md" "$DEST/FINDINGS.md"
+
+cat <<EOF
+Создана книга: $DEST
+
+Дальше:
+  1. Заполните BOOK.md: библиография, путь к PDF в docs/ref/, правило страниц.
+  2. Добавьте пример:  bin/new-book-experiment $REPO $BOOK <example> <slug>
+  3. Проверка реестра:  bin/check-book-experiments $REPO
+EOF

@@ -1,0 +1,268 @@
+#!/usr/bin/env python3
+"""Проверить книжные эксперименты и пересобрать FINDINGS.md.
+
+Проверки:
+
+1. В каждом листе `<номер>_<slug>/` есть обязательные файлы.
+2. `findings.md` содержит строку `Статус: <один из допустимых>`.
+3. Статус в `INDEX.csv` совпадает со статусом в `findings.md`.
+4. Каждая строка `expected` в `data/source.csv` подтверждена прогоном:
+   тот же `name` есть среди проверок в `results/values.csv`. Иначе в CSV
+   лежит «книжное» число, которое никто не сверял.
+5. `FINDINGS.md` пересобирается из листьев.
+
+Код возврата: 0 — всё согласовано, 1 — есть расхождения.
+
+Использование:
+    bin/check-book-experiments <repo>
+"""
+
+from __future__ import annotations
+
+import csv
+import re
+import sys
+from pathlib import Path
+
+STATUSES = (
+    "совпадает полностью",
+    "совпадает частично",
+    "расхождение",
+    "не реализовано",
+)
+
+REQUIRED = (
+    "README.md",
+    "findings.md",
+    "data/source.csv",
+    "data/README.md",
+    "src/verify.py",
+    "run.sh",
+)
+
+STATUS_RE = re.compile(r"^Статус:\s*(.+?)\s*$", re.MULTILINE)
+LEAF_RE = re.compile(r"^(?P<example>[0-9]+(?:\.[0-9]+)*)_(?P<slug>[a-z0-9_]+)$")
+
+
+def read_index(path: Path) -> list[dict[str, str]]:
+    if not path.is_file():
+        return []
+    with path.open(newline="", encoding="utf-8") as fh:
+        return [row for row in csv.DictReader(fh) if row.get("example")]
+
+
+def leaf_status(findings: Path) -> str | None:
+    text = findings.read_text(encoding="utf-8")
+    match = STATUS_RE.search(text)
+    return match.group(1).strip() if match else None
+
+
+def expected_names(leaf: Path) -> list[str]:
+    """Имена величин, объявленных в source.csv как книжные."""
+    path = leaf / "data" / "source.csv"
+    if not path.is_file():
+        return []
+    with path.open(newline="", encoding="utf-8") as fh:
+        rows = csv.DictReader(fh)
+        return [
+            row["name"].strip()
+            for row in rows
+            if (row.get("category") or "").strip() == "expected" and row.get("name")
+        ]
+
+
+def checked_names(leaf: Path) -> set[str]:
+    """Имена проверок, реально выполненных в последнем прогоне."""
+    path = leaf / "results" / "values.csv"
+    if not path.is_file():
+        return set()
+    with path.open(newline="", encoding="utf-8") as fh:
+        return {
+            row["check"].strip()
+            for row in csv.DictReader(fh)
+            if row.get("check")
+        }
+
+
+def check_leaf(leaf: Path) -> list[str]:
+    problems: list[str] = []
+    for rel in REQUIRED:
+        if not (leaf / rel).is_file():
+            problems.append(f"{leaf.name}: нет {rel}")
+
+    findings = leaf / "findings.md"
+    if findings.is_file():
+        status = leaf_status(findings)
+        if status is None:
+            problems.append(f"{leaf.name}: в findings.md нет строки 'Статус:'")
+        elif status not in STATUSES:
+            problems.append(
+                f"{leaf.name}: недопустимый статус {status!r}; "
+                f"ожидался один из {', '.join(STATUSES)}"
+            )
+
+    # Число, объявленное книжным, должно быть реально сверено в прогоне.
+    # Иначе source.csv хранит «книжное» значение, которое не проверяется,
+    # и расхождение с книгой пройдёт незамеченным.
+    verified = checked_names(leaf)
+    if verified:
+        for name in expected_names(leaf):
+            if name not in verified:
+                problems.append(
+                    f"{leaf.name}: source.csv объявляет expected «{name}», "
+                    "но прогон его не сверяет (нет в results/values.csv)"
+                )
+    return problems
+
+
+def summary_rows(leaves: list[Path], index: list[dict[str, str]]) -> list[dict[str, str]]:
+    by_leaf = {row["leaf"]: row for row in index}
+    rows: list[dict[str, str]] = []
+    for leaf in leaves:
+        status = leaf_status(leaf / "findings.md") or "не указан"
+        index_row = by_leaf.get(leaf.name, {})
+        verdict = (index_row.get("verdict") or "").strip() or "—"
+        rows.append(
+            {
+                "example": index_row.get("example", leaf.name.split("_", 1)[0]),
+                "leaf": leaf.name,
+                "status": status,
+                "verdict": verdict,
+            }
+        )
+
+    # Листья, объявленные в INDEX.csv, но отсутствующие на диске.
+    names = {leaf.name for leaf in leaves}
+    for row in index:
+        if row["leaf"] not in names:
+            rows.append(
+                {
+                    "example": row["example"],
+                    "leaf": row["leaf"],
+                    "status": "нет каталога",
+                    "verdict": (row.get("verdict") or "").strip() or "—",
+                }
+            )
+    rows.sort(key=lambda item: [int(p) for p in item["example"].split(".")])
+    return rows
+
+
+def book_title(book_md: Path) -> str:
+    if not book_md.is_file():
+        return ""
+    for line in book_md.read_text(encoding="utf-8").splitlines():
+        if line.startswith("# "):
+            return line[2:].strip()
+    return ""
+
+
+def write_findings(book_dir: Path, rows: list[dict[str, str]]) -> None:
+    title = book_title(book_dir / "BOOK.md") or book_dir.name
+    lines = [
+        f"# Выводы по книге {title}",
+        "",
+        "> Файл пересобирается командой `bin/check-book-experiments`.",
+        "> Правьте `findings.md` листьев, а не этот файл.",
+        "",
+        "## Сводка",
+        "",
+        "| Пример | Лист | Статус | Вывод |",
+        "|---|---|---|---|",
+    ]
+    for row in rows:
+        lines.append(
+            f"| {row['example']} | `{row['leaf']}/` | {row['status']} | {row['verdict']} |"
+        )
+    if not rows:
+        lines.append("| — | — | — | листьев пока нет |")
+
+    lines += ["", "## Открытые расхождения", ""]
+    opened = [row for row in rows if row["status"] in ("расхождение", "совпадает частично")]
+    if opened:
+        for row in opened:
+            lines.append(
+                f"- пример {row['example']} (`{row['leaf']}/`): {row['status']}, "
+                "подробности — `findings.md`"
+            )
+    else:
+        lines.append("Нет.")
+
+    lines.append("")
+    (book_dir / "FINDINGS.md").write_text("\n".join(lines), encoding="utf-8")
+
+
+def main(argv: list[str]) -> int:
+    if len(argv) != 2:
+        print(__doc__.strip(), file=sys.stderr)
+        return 64
+
+    repo = Path(argv[1]).resolve()
+    experiments = repo / "experiments"
+    if not experiments.is_dir():
+        print(f"нет каталога experiments: {experiments}", file=sys.stderr)
+        return 66
+
+    books = sorted(
+        path for path in experiments.iterdir()
+        if path.is_dir() and (path / "BOOK.md").is_file()
+    )
+    if not books:
+        print("книжных каталогов не найдено (нет experiments/*/BOOK.md)")
+        return 0
+
+    problems: list[str] = []
+    for book_dir in books:
+        leaves = sorted(
+            path for path in book_dir.iterdir()
+            if path.is_dir() and LEAF_RE.match(path.name)
+        )
+        index = read_index(book_dir / "INDEX.csv")
+
+        for leaf in leaves:
+            problems.extend(check_leaf(leaf))
+
+        indexed = {row["leaf"]: row for row in index}
+        for leaf in leaves:
+            row = indexed.get(leaf.name)
+            findings = leaf / "findings.md"
+            if row and findings.is_file():
+                disk = leaf_status(findings)
+                if disk and row.get("status") and disk != row["status"]:
+                    problems.append(
+                        f"{book_dir.name}/{leaf.name}: INDEX.csv={row['status']!r}, "
+                        f"findings.md={disk!r}"
+                    )
+
+        # Заявленные в INDEX.csv, но отсутствующие на диске листья — ошибка:
+        # реестр не должен описывать то, чего нет.
+        on_disk = {leaf.name for leaf in leaves}
+        for row in index:
+            if row["leaf"] not in on_disk:
+                problems.append(
+                    f"{book_dir.name}/{row['leaf']}: есть в INDEX.csv, нет каталога"
+                )
+
+        # Лист без строки в INDEX.csv тоже ошибка: статус и вердикт не учтены.
+        indexed_names = {row["leaf"] for row in index}
+        for leaf in leaves:
+            if leaf.name not in indexed_names:
+                problems.append(
+                    f"{book_dir.name}/{leaf.name}: нет строки в INDEX.csv"
+                )
+
+        rows = summary_rows(leaves, index)
+        write_findings(book_dir, rows)
+        print(f"{book_dir.name}: листьев {len(leaves)}, INDEX.csv строк {len(index)}")
+
+    if problems:
+        print("\nРасхождения:", file=sys.stderr)
+        for problem in problems:
+            print(f"  - {problem}", file=sys.stderr)
+        return 1
+
+    print("OK: реестр согласован, FINDINGS.md пересобран")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv))

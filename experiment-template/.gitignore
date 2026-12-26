@@ -1,0 +1,24 @@
+# Окружение и кэш
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.ruff_cache/
+
+# Производные данные пересоздаются скриптом
+data/derived/
+
+# Логи прогонов: воспроизводятся командой run.sh
+results/runs/*/logs/stdout.log
+results/runs/*/logs/stderr.log
+
+# Сборка отчёта
+reports/build/
+reports/tables/*.tex
+*.aux
+*.log
+*.out
+*.toc
+*.synctex.gz
+
+.DS_Store

@@ -1,0 +1,90 @@
+#!/usr/bin/env bash
+# Создать лист книжного эксперимента из шаблона.
+#
+# Использование:
+#   bin/new-book-experiment <repo> <book-key> <example> <slug>
+#
+# Пример:
+#   bin/new-book-experiment nonparametric-charts chakraborti-2019 4.8 cusum_sn_markov
+#
+# Переменная SPC_ROOT переопределяет корень воркспейса (для тестов).
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+WORKSPACE="$(dirname "$SCRIPT_DIR")"
+ROOT="${SPC_ROOT:-$(dirname "$WORKSPACE")}"
+TEMPLATE="$WORKSPACE/book-experiment-template"
+
+usage() {
+    sed -n '2,10p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+}
+
+if [ "$#" -ne 4 ]; then
+    usage >&2
+    exit 64
+fi
+
+REPO="$1"
+BOOK="$2"
+EXAMPLE="$3"
+SLUG="$4"
+
+if [[ ! "$EXAMPLE" =~ ^[0-9]+(\.[0-9]+)*$ ]]; then
+    echo "example must look like 4.8 or 2.2.1, got: $EXAMPLE" >&2
+    exit 64
+fi
+if [[ ! "$SLUG" =~ ^[a-z0-9]+(_[a-z0-9]+)*$ ]]; then
+    echo "slug must be snake_case: lowercase letters, digits, underscores" >&2
+    echo "got: $SLUG" >&2
+    exit 64
+fi
+
+BOOK_DIR="$ROOT/$REPO/experiments/$BOOK"
+if [ ! -d "$BOOK_DIR" ]; then
+    echo "book directory not found: $BOOK_DIR" >&2
+    echo "create it first: bin/new-book $REPO $BOOK" >&2
+    exit 66
+fi
+
+TITLE="${TITLE:-$SLUG}"
+LEAF_NAME="${EXAMPLE}_${SLUG}"
+DEST="$BOOK_DIR/$LEAF_NAME"
+if [ -e "$DEST" ]; then
+    echo "already exists: $DEST" >&2
+    exit 73
+fi
+
+DATE="$(date +%Y-%m-%d)"
+cp -a "$TEMPLATE/_leaf-template" "$DEST"
+
+# Переименовать verify.py и подставить плейсхолдеры.
+find "$DEST" -type f \( -name '*.md' -o -name '*.sh' -o -name '*.py' \
+    -o -name '*.csv' \) -print0 | while IFS= read -r -d '' file; do
+    sed -i \
+        -e "s/__BOOK_KEY__/$BOOK/g" \
+        -e "s/__EXAMPLE__/$EXAMPLE/g" \
+        -e "s/__SLUG__/$SLUG/g" \
+        -e "s/__TITLE__/$TITLE/g" \
+        -e "s/__DATE__/$DATE/g" \
+        "$file"
+done
+
+chmod +x "$DEST/run.sh"
+
+# Строка в реестре книги. TITLE заключается в кавычки: в нём бывают
+# запятые и двоеточия, которые иначе ломают CSV.
+TITLE_CSV="\"$(printf '%s' "$TITLE" | sed 's/"/""/g')\""
+printf '%s,%s,%s,%s,не реализовано,,%s\n' \
+    "$BOOK" "$EXAMPLE" "$LEAF_NAME" "$TITLE_CSV" "$DATE" >> "$BOOK_DIR/INDEX.csv"
+
+cat <<EOF
+Создан лист: $DEST
+
+Дальше:
+  1. README.md — что проверяется и точный якорь (раздел, ур., табл., страницы).
+  2. data/source.csv + data/README.md — числа из книги.
+  3. src/verify.py — имя скрипта в examples/ (EXAMPLE_SCRIPT).
+  4. bash $DEST/run.sh
+  5. findings.md — выводы; статус в INDEX.csv обновите вручную.
+  6. bin/check-book-experiments $REPO — пересобрать FINDINGS.md.
+EOF

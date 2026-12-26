@@ -1,0 +1,16 @@
+data/*.csv
+data/*.rds
+data/*.npy
+data/*.npz
+data/*.RData
+paper/*.aux
+paper/*.log
+paper/*.bbl
+paper/*.blg
+paper/*.out
+paper/*.toc
+paper/*.fls
+paper/*.fdb_latexmk
+paper/*.pdf
+__pycache__/
+.Rproj.user/
